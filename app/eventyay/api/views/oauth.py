@@ -2,6 +2,7 @@ import logging
 
 from django import forms
 from django.conf import settings
+from django.db import transaction
 from django.utils.translation import gettext as _
 from oauth2_provider.exceptions import FatalClientError, OAuthToolkitError
 from oauth2_provider.forms import AllowForm
@@ -106,8 +107,12 @@ class AuthorizationView(BaseAuthorizationView):
 
 
 class TokenView(BaseTokenView):
-    pass
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        return super().post(request, *args, **kwargs)
 
 
 class RevokeTokenView(BaseRevokeTokenView):
-    pass
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        return super().post(request, *args, **kwargs)

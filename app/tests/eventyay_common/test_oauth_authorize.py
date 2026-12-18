@@ -5,7 +5,7 @@ import pytest
 from django.urls import reverse
 from django.utils.timezone import now
 
-from eventyay.api.models import OAuthAccessToken, OAuthApplication
+from eventyay.api.models import OAuthAccessToken, OAuthApplication, OAuthGrant, OAuthRefreshToken
 from eventyay.base.models import Organizer, Team, User
 
 
@@ -123,3 +123,43 @@ def test_revoking_deletes_the_token(client, user, token):
 
     assert response.status_code == 302
     assert not OAuthAccessToken.objects.filter(pk=token.pk).exists()
+
+
+@pytest.mark.django_db
+def test_revoking_authorized_application_invalidates_all_credentials(client, user, application, token):
+    second_access = OAuthAccessToken.objects.create(
+        user=user,
+        application=application,
+        token='second-access-token',
+        expires=now() + timedelta(hours=1),
+        scope='read',
+    )
+    refresh_tokens = [
+        OAuthRefreshToken.objects.create(
+            user=user,
+            application=application,
+            token=f'refresh-token-{index}',
+            access_token=access,
+            revoked=None,
+        )
+        for index, access in enumerate((token, second_access))
+    ]
+    grant = OAuthGrant.objects.create(
+        user=user,
+        application=application,
+        code='outstanding-authorization-code',
+        expires=now() + timedelta(minutes=1),
+        redirect_uri=application.redirect_uris,
+        scope='read',
+    )
+    client.force_login(user)
+
+    response = client.post(reverse('eventyay_common:account.oauth.authorized-app.revoke', kwargs={'pk': token.pk}))
+
+    assert response.status_code == 302
+    assert not OAuthAccessToken.objects.filter(user=user, application=application).exists()
+    assert not OAuthGrant.objects.filter(pk=grant.pk).exists()
+    for refresh_token in refresh_tokens:
+        refresh_token.refresh_from_db()
+        assert refresh_token.revoked is not None
+        assert refresh_token.access_token_id is None

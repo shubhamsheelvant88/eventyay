@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from django import forms
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.http import HttpResponseRedirect
 from django.utils.timezone import now
@@ -21,13 +22,40 @@ from oauth2_provider.views import (
 )
 from oauth2_provider.generators import generate_client_secret
 
-from eventyay.api.models import OAuthAccessToken, OAuthApplication, OAuthRefreshToken
+from eventyay.api.models import OAuthAccessToken, OAuthApplication, OAuthGrant, OAuthRefreshToken
 from eventyay.control.signals import oauth_application_registered
 
 from .common import AccountMenuMixIn
 
 
 logger = logging.getLogger(__name__)
+
+
+def revoke_authorized_application_credentials(user_id, application_id):
+    with transaction.atomic():
+        # Match token issuance's user, application, then credential lock order.
+        user = get_user_model().objects.select_for_update(no_key=True).filter(pk=user_id).first()
+        if user is None:
+            return
+        application = (
+            OAuthApplication.objects.select_for_update(no_key=True)
+            .filter(pk=application_id)
+            .first()
+        )
+        if application is None:
+            return
+
+        access_tokens = OAuthAccessToken.objects.filter(user=user, application=application)
+        refresh_tokens = OAuthRefreshToken.objects.filter(user=user, application=application)
+        grants = OAuthGrant.objects.filter(user=user, application=application)
+
+        _ = list(access_tokens.select_for_update().order_by('pk').values_list('pk', flat=True))
+        _ = list(refresh_tokens.select_for_update().order_by('pk').values_list('pk', flat=True))
+        _ = list(grants.select_for_update().order_by('pk').values_list('pk', flat=True))
+
+        refresh_tokens.update(revoked=now(), access_token=None)
+        access_tokens.delete()
+        grants.delete()
 
 
 class OAuthAuthorizedAppListView(AccountMenuMixIn, ListView):
@@ -63,9 +91,7 @@ class OAuthAuthorizedAppRevokeView(DetailView):
 
     def post(self, request, *args, **kwargs):
         o = self.get_object()
-        for rt in OAuthRefreshToken.objects.filter(access_token=o):
-            rt.revoke()
-        o.delete()
+        revoke_authorized_application_credentials(request.user.pk, o.application_id)
 
         messages.success(request, _('Access for the selected application has been revoked.'))
         return redirect(self.success_url)
@@ -179,15 +205,20 @@ class OAuthApplicationDeleteView(ApplicationDelete):
         self.object = self.get_object()
         revoked_at = now()
         with transaction.atomic():
-            # Bearer validation only checks expiry and scopes, never the application's
-            # active flag, so already-issued tokens would keep working for their full
-            # lifetime. Both querysets mirror what revoke() does per token.
-            OAuthAccessToken.objects.filter(application=self.object, expires__gt=revoked_at).update(
-                expires=revoked_at - timedelta(hours=1)
+            self.object = OAuthApplication.objects.select_for_update(no_key=True).get(pk=self.object.pk)
+            # Revoke issued credentials so reactivating the application cannot restore them.
+            # Locking the application first serializes token issuance with this revocation.
+            access_tokens = OAuthAccessToken.objects.filter(application=self.object)
+            access_tokens.filter(expires__gt=revoked_at).update(
+                expires=revoked_at - timedelta(hours=1),
             )
-            OAuthRefreshToken.objects.filter(application=self.object, revoked__isnull=True).update(
-                revoked=revoked_at, access_token=None
-            )
+            access_tokens.update(source_refresh_token=None)
+
+            refresh_tokens = OAuthRefreshToken.objects.filter(application=self.object)
+            refresh_tokens.filter(revoked__isnull=True).update(revoked=revoked_at)
+            refresh_tokens.update(access_token=None)
+
+            OAuthGrant.objects.filter(application=self.object).delete()
             self.object.active = False
             self.object.save(update_fields=['active'])
         messages.success(request, _('The application has been deleted.'))

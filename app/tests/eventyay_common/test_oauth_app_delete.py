@@ -4,7 +4,7 @@ import pytest
 from django.urls import reverse
 from django.utils.timezone import now
 
-from eventyay.api.models import OAuthAccessToken, OAuthApplication, OAuthRefreshToken
+from eventyay.api.models import OAuthAccessToken, OAuthApplication, OAuthGrant, OAuthRefreshToken
 from eventyay.base.models import LogEntry, User
 
 
@@ -74,6 +74,14 @@ def test_deleting_an_application_revokes_its_tokens(client):
         token='refresh-token-value',
         access_token=access_token,
     )
+    grant = OAuthGrant.objects.create(
+        user=user,
+        application=app,
+        code='outstanding-authorization-code',
+        expires=now() + timedelta(minutes=1),
+        redirect_uri=app.redirect_uris,
+        scope='read',
+    )
 
     client.post(delete_url(app))
 
@@ -82,6 +90,7 @@ def test_deleting_an_application_revokes_its_tokens(client):
     assert not access_token.is_valid(['read'])
     assert refresh_token.revoked is not None
     assert refresh_token.access_token_id is None
+    assert not OAuthGrant.objects.filter(pk=grant.pk).exists()
 
 
 @pytest.mark.django_db

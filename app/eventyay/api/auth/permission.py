@@ -16,6 +16,14 @@ from eventyay.helpers.security import (
 _TOKEN_AUTH_TYPES = (Device, TeamAPIToken, UserApiToken)
 
 
+def oauth_user_is_active(request):
+    if not isinstance(request.auth, OAuthAccessToken):
+        return True
+    # This blocks requests authenticated after deactivation commits; it cannot cancel requests already authorized.
+    user_id = getattr(request.user, 'pk', None)
+    return user_id is None or User.objects.filter(pk=user_id, is_active=True).exists()
+
+
 class EventPermission(BasePermission):
     @staticmethod
     def _get_required_permission(request, view):
@@ -110,6 +118,9 @@ class EventPermission(BasePermission):
 
     def has_permission(self, request, view):
         """Check token scope and commercial API entitlements for the request."""
+        if not oauth_user_is_active(request):
+            return False
+
         required_permission = self._get_required_permission(request, view)
         allow_public_read = getattr(view, 'allow_public_read', False)
 
@@ -155,8 +166,6 @@ class EventPermission(BasePermission):
             return False
 
         if isinstance(request.auth, OAuthAccessToken):
-            if not getattr(request.user, 'is_active', True):
-                return False
             if not request.auth.allow_scopes(['write']) and request.method not in SAFE_METHODS:
                 return False
             if not request.auth.allow_scopes(['read']) and request.method in SAFE_METHODS:
@@ -230,6 +239,9 @@ class CloneEventPermission(EventPermission):
 
 class ProfilePermission(BasePermission):
     def has_permission(self, request, view):
+        if not oauth_user_is_active(request):
+            return False
+
         if not request.user.is_authenticated and not isinstance(request.auth, _TOKEN_AUTH_TYPES):
             return False
 
@@ -243,8 +255,6 @@ class ProfilePermission(BasePermission):
                 return False
 
         if isinstance(request.auth, OAuthAccessToken):
-            if not getattr(request.user, 'is_active', True):
-                return False
             if (
                 not (request.auth.allow_scopes(['read']) or request.auth.allow_scopes(['profile']))
                 and request.method in SAFE_METHODS
@@ -256,6 +266,9 @@ class ProfilePermission(BasePermission):
 
 class AnyAuthenticatedClientPermission(BasePermission):
     def has_permission(self, request, view):
+        if not oauth_user_is_active(request):
+            return False
+
         if not request.user.is_authenticated and not isinstance(request.auth, _TOKEN_AUTH_TYPES):
             return False
 
@@ -267,8 +280,5 @@ class AnyAuthenticatedClientPermission(BasePermission):
                 return False
             except SessionReauthRequired:
                 return False
-
-        if isinstance(request.auth, OAuthAccessToken) and not getattr(request.user, 'is_active', True):
-            return False
 
         return True

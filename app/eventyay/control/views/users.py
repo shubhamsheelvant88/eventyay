@@ -31,6 +31,7 @@ from oauth2_provider.decorators import protected_resource
 from allauth.socialaccount import providers
 from allauth.socialaccount.models import SocialAccount
 
+from eventyay.api.models import OAuthAccessToken, OAuthGrant, OAuthRefreshToken
 from eventyay.base.auth import get_auth_backends
 from eventyay.base.models import User
 from eventyay.base.services.mail import SendMailException
@@ -50,12 +51,11 @@ from eventyay.control.forms.users import UserEditForm
 from eventyay.control.permissions import AdministratorPermissionRequiredMixin
 from eventyay.control.views import CreateView, UpdateView
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
-from eventyay.api.models import OAuthAccessToken, OAuthGrant, OAuthRefreshToken
 
 logger = logging.getLogger(__name__)
 
 
-def _revoke_oauth_credentials(user):
+def revoke_oauth_credentials(user):
     """
     Expire a user's OAuth access tokens, revoke their refresh tokens and delete
     any outstanding authorization grants.
@@ -64,7 +64,11 @@ def _revoke_oauth_credentials(user):
     OAuth credentials can no longer be used. Runs inside the caller's
     transaction so the revocation is atomic with the account change.
     """
-    OAuthAccessToken.objects.filter(user=user).update(expires=timezone.now() - timezone.timedelta(hours=1))
+    # Clear rotation links so a revoked refresh token cannot use the retry grace period.
+    OAuthAccessToken.objects.filter(user=user).update(
+        expires=timezone.now() - timezone.timedelta(hours=1),
+        source_refresh_token=None,
+    )
     OAuthRefreshToken.objects.filter(user=user).update(revoked=timezone.now())
     OAuthGrant.objects.filter(user=user).delete()
 
@@ -520,8 +524,8 @@ class UserEditView(AdministratorPermissionRequiredMixin, RecentAuthenticationReq
 
             sup = super().form_valid(form)
 
-            if 'is_active' in form.changed_data and not form.cleaned_data['is_active']:
-                _revoke_oauth_credentials(self.object)
+            if not form.cleaned_data['is_active']:
+                revoke_oauth_credentials(self.object)
 
             if 'require_2fa' in form.changed_data and form.cleaned_data['require_2fa']:
                 self.object.log_action('eventyay.user.settings.2fa.enabled', user=self.request.user)
@@ -593,7 +597,7 @@ class UserAnonymizeView(
                 self.object.is_active = False
                 self.object.notifications_send = False
                 self.object.save()
-                _revoke_oauth_credentials(self.object)
+                revoke_oauth_credentials(self.object)
                 for le in self.object.all_logentries.filter(action_type='eventyay.user.settings.changed'):
                     d = le.parsed_data
                     if 'email' in d:
