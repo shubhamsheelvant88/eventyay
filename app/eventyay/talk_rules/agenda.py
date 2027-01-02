@@ -421,6 +421,19 @@ def can_view_private_testmode_speaker_names(user, event, request=None):
         return bool(review_phase and review_phase.can_see_speaker_names)
 
 
+def can_export_private_testmode_schedule(user, event, request=None):
+    """Whether schedule exports may expose private test-mode speaker identities."""
+    event_obj = getattr(event, 'event', event)
+    if not event_obj:
+        return False
+    if not event_obj.private_testmode_talks_enabled:
+        return True
+    return bool(
+        can_view_private_testmode_schedule(user, event_obj, request=request)
+        and can_view_private_testmode_speaker_names(user, event_obj, request=request)
+    )
+
+
 def can_list_released_schedule_speakers(user, event, request=None):
     """Whether the released speakers overview is available.
 

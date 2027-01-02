@@ -54,6 +54,7 @@ from eventyay.common.views.mixins import (
 )
 from eventyay.talk_rules.agenda import (
     agenda_speaker_talks,
+    can_export_private_testmode_schedule,
     can_open_speakers_page,
     can_view_private_testmode_schedule,
     can_view_private_testmode_speaker_names,
@@ -360,6 +361,8 @@ class SpeakerTalksIcalView(PermissionRequired, DetailView):
         )
 
     def get(self, request, event, *args, **kwargs):
+        if not can_export_private_testmode_schedule(request.user, request.event, request=request):
+            raise Http404()
         speaker = self.get_object()
         if not speaker:
             raise Http404()
@@ -400,6 +403,8 @@ class SpeakerTalksExportView(EventPermissionRequired, View):
     permission_required = 'base.list_schedule'
 
     def get_speaker_and_slots(self, request):
+        if not can_export_private_testmode_schedule(request.user, request.event, request=request):
+            raise Http404()
         speaker = (
             SpeakerProfile.objects.filter(event=request.event, user__code__iexact=self.kwargs['code'])
             .select_related('user')
@@ -509,6 +514,8 @@ class SpeakerTalksCalendarRedirectView(EventPermissionRequired, View):
     permission_required = 'base.list_schedule'
 
     def get(self, request, event, **kwargs):
+        if not can_export_private_testmode_schedule(request.user, request.event, request=request):
+            raise Http404()
         provider = kwargs.get('provider', '')
         speaker = (
             SpeakerProfile.objects.filter(event=request.event, user__code__iexact=self.kwargs['code'])

@@ -44,6 +44,7 @@ from eventyay.person.tasks import enqueue_missing_photo_thumbnails
 from eventyay.schedule.exporters import FavedICalExporter, filter_featured_public_talk_slots
 from eventyay.talk_rules.agenda import (
     accepted_sessions_publicly_visible,
+    can_export_private_testmode_schedule,
     can_list_released_schedule_speakers,
     can_open_speakers_page,
     can_view_private_testmode_schedule,
@@ -2120,6 +2121,8 @@ def encode_email(email):
 
 
 def get_schedule_exporter_content(request, exporter_name, schedule, token=None):
+    if not can_export_private_testmode_schedule(request.user, request.event, request=request):
+        return
     is_organizer = request.user.has_perm('base.orga_view_schedule', request.event)
     exporter = find_schedule_exporter(request, exporter_name, public=not is_organizer)
     if not exporter:

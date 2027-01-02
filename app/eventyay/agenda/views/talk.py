@@ -66,6 +66,7 @@ from eventyay.common.views.mixins import (
 )
 from eventyay.talk_rules.agenda import (
     agenda_schedule_for_user,
+    can_export_private_testmode_schedule,
     filter_agenda_slots,
     is_agenda_submission_visible,
 )
@@ -489,6 +490,8 @@ class TalkReviewView(TalkView):
 
 class SingleICalView(EventPageMixin, TalkMixin, View):
     def get(self, request, event, **kwargs):
+        if not can_export_private_testmode_schedule(request.user, request.event, request=request):
+            raise Http404()
         code = self.submission.code
         schedule = self.agenda_schedule()
         talk_slots = (
@@ -515,6 +518,8 @@ class SingleExportView(EventPageMixin, TalkMixin, View):
     permission_required = 'base.list_schedule'
 
     def get(self, request, event, slug, **kwargs):
+        if not can_export_private_testmode_schedule(request.user, request.event, request=request):
+            raise Http404()
         fmt = kwargs.get('format', '')
         schedule = self.agenda_schedule()
         if not schedule:
@@ -627,6 +632,8 @@ class SingleCalendarRedirectView(EventPageMixin, TalkMixin, View):
     permission_required = 'base.list_schedule'
 
     def get(self, request, event, slug, **kwargs):
+        if not can_export_private_testmode_schedule(request.user, request.event, request=request):
+            raise Http404()
         provider = kwargs.get('provider', '')
         schedule = self.agenda_schedule()
         if not schedule:

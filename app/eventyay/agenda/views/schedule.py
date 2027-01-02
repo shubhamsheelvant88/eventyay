@@ -46,8 +46,8 @@ from eventyay.schedule.ascii import draw_ascii_schedule
 from eventyay.schedule.exporters import ScheduleData
 from eventyay.talk_rules.agenda import (
     accepted_sessions_publicly_visible,
+    can_export_private_testmode_schedule,
     can_view_private_testmode_schedule,
-    can_view_private_testmode_speaker_names,
     require_wip_schedule_access,
     schedule_exposes_slot_times,
 )
@@ -300,12 +300,7 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
         # Plain-text and calendar exports render speaker names directly (they
         # bypass the widget redaction pipeline), so restricted viewers in
         # private test mode must receive the redacted HTML schedule instead.
-        if (
-            request.event.private_testmode_talks_enabled
-            and not can_view_private_testmode_speaker_names(
-                request.user, request.event, request=request
-            )
-        ):
+        if not can_export_private_testmode_schedule(request.user, request.event, request=request):
             return super().get(request, **kwargs)
 
         if not accept_header or request.accepts('text/plain'):
@@ -634,6 +629,8 @@ class CalendarRedirectView(EventPermissionRequired, ScheduleMixin, TemplateView)
         return super().dispatch(request, *args, **kwargs)
 
     def get(self, request, *args, **kwargs):
+        if not can_export_private_testmode_schedule(request.user, request.event, request=request):
+            raise Http404()
         url_name = request.resolver_match.url_name if request.resolver_match else ''
         is_google = url_name.endswith('export.google-calendar') or url_name.endswith('export.my-google-calendar')
         is_my = url_name.endswith('export.my-google-calendar') or url_name.endswith('export.my-webcal')

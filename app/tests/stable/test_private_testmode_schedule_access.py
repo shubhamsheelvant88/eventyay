@@ -528,6 +528,51 @@ def test_restricted_viewer_accept_text_plain_receives_redacted_html(
 
 
 @pytest.mark.django_db
+def test_private_schedule_exports_honor_speaker_name_permissions(
+    organizer_client, event, room, team, user
+):
+    speaker, submission = _create_private_schedule(event, room)
+    team.can_change_submissions = True
+    team.force_hide_speaker_names = True
+    team.save(update_fields=['can_change_submissions', 'force_hide_speaker_names'])
+    with scope(event=event):
+        assert user.has_perm('base.list_schedule', event)
+
+    export_urls = (
+        reverse(
+            'agenda:export.schedule.ics',
+            kwargs={'event': event.slug},
+        ),
+        reverse(
+            'agenda:talk-export-json',
+            kwargs={
+                'organizer': event.organizer.slug,
+                'event': event.slug,
+                'slug': submission.code,
+            },
+        ),
+        reverse(
+            'agenda:speaker.talks.json',
+            kwargs={
+                'organizer': event.organizer.slug,
+                'event': event.slug,
+                'code': speaker.code,
+            },
+        ),
+    )
+    for url in export_urls:
+        response = organizer_client.get(url)
+        assert response.status_code == 404
+        assert speaker.fullname not in response.content.decode()
+
+    team.force_hide_speaker_names = False
+    team.save(update_fields=['force_hide_speaker_names'])
+    allowed_export = organizer_client.get(export_urls[0])
+    assert allowed_export.status_code == 200
+    assert speaker.fullname in allowed_export.content.decode()
+
+
+@pytest.mark.django_db
 def test_anonymous_private_landing_does_not_expose_speaker_names(event, room):
     speaker, _ = _create_private_schedule(event, room)
     anonymous = Client()
